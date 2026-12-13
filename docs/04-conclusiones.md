@@ -41,11 +41,16 @@ con que los cuatro motores compiten por los mismos núcleos y la misma memoria: 
 que se gana es solapar la parte secuencial de cada imagen (lectura, escritura,
 Otsu) y el tiempo de HTTP y Python con el cómputo de las demás.]**
 
-**En el clúster, cada réplica trae sus núcleos.**
-**[PENDIENTE: con los números de la nube. Comparar 1 y 3 réplicas. Con una réplica
-por nodo y 2 CPU reservadas por réplica, se espera una aceleración cercana a 3.
-Comentar cuánto se aleja de 3 y por qué: reparto aleatorio de kube-proxy, la
-copia de 12 MiB por la red del clúster, y que el despachador es uno solo.]**
+**En el clúster, cada réplica trae sus núcleos.** En EKS, con una réplica por
+nodo y 2 CPU reservadas para cada una, pasar de 1 a 3 réplicas subió el
+throughput de 5.44 a 11.06 imágenes por segundo: una aceleración de 2.03 y una
+eficiencia del 68 %. Escalar horizontalmente funcionó, pero no llegó a 3. El
+reparto de kube-proxy es aleatorio, así que con 16 imágenes una réplica termina
+con más trabajo que las otras y el lote espera a esa. Además el lote dura poco
+más de un segundo con 3 réplicas, y en ese tiempo pesan el arranque del
+despachador, la última imagen que se procesa sola y la copia de 16 MiB por
+imagen entre pods. Un lote más largo o un reparto por cola (cada trabajador pide
+la siguiente imagen cuando termina) acercaría la aceleración a 3.
 
 **Comparación entre entornos.**
 **[PENDIENTE: comparar el tiempo por imagen de una réplica en la nube (2 hilos de

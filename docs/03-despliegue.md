@@ -165,7 +165,10 @@ cat > confianza.json <<JSON
     "Action": "sts:AssumeRoleWithWebIdentity",
     "Condition": {
       "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
-      "StringLike":   {"token.actions.githubusercontent.com:sub": "repo:${REPO_GH}:*"}
+      "StringLike":   {"token.actions.githubusercontent.com:sub": [
+        "repo:MRxLJE10@166876955/infra-2026-2-proyecto-filtros@1462033844:*",
+        "repo:${REPO_GH}:*"
+      ]}
     }
   }]
 }
@@ -196,6 +199,14 @@ Ninguna credencial queda en el repositorio: GitHub emite un token OIDC de corta
 vida por corrida, AWS lo cambia por credenciales temporales del rol, y la
 condición sobre `sub` impide que otro repositorio asuma ese rol.
 
+**El formato de `sub` incluye identificadores numéricos.** La primera corrida
+falló con `Not authorized to perform sts:AssumeRoleWithWebIdentity`. El evento de
+CloudTrail mostró que GitHub presenta el sujeto con el id del dueño y el del
+repositorio, `repo:MRxLJE10@166876955/infra-2026-2-proyecto-filtros@1462033844:ref:refs/heads/main`,
+y no `repo:MRxLJE10/infra-2026-2-proyecto-filtros:...`. La condición acepta los
+dos formatos. Los números no cambian si se renombra el usuario o el repositorio,
+así que la regla sigue apuntando al mismo repositorio.
+
 Sobre `AdministratorAccess`: eksctl necesita crear roles de IAM, redes y pilas de
 CloudFormation, y una política mínima para eso es larga y frágil. Se aceptó ese
 alcance porque el rol solo lo puede asumir este repositorio y la cuenta es del
@@ -222,7 +233,7 @@ cambia desde ahí.
 | Servicio | Amazon EKS, región `us-east-1`, creado con eksctl |
 | Nodos | Grupo administrado `trabajo`: 3 x `m5.xlarge` (4 vCPU, 16 GiB), disco gp3 de 30 GiB, subredes privadas |
 | Red | VPC propia creada por eksctl, con un NAT gateway para salir a ECR |
-| Versión de Kubernetes | **[PENDIENTE: la que muestra el resumen de `cluster.yml`]** |
+| Versión de Kubernetes | la versión por defecto de EKS que eligió eksctl **[PENDIENTE: copiar del resumen de la corrida "crear" de `cluster.yml`]** |
 
 Se eligió `m5.xlarge` y no una `t3.xlarge`, que es más barata, porque las t3
 tienen CPU con créditos de ráfaga: con el motor corriendo sin parar los créditos
@@ -232,12 +243,39 @@ una sola, así que las tres réplicas quedan en tres nodos distintos.
 
 ### Medición en la nube
 
-**[PENDIENTE: completar con las filas `nube` de `mediciones/servicio.csv`.]**
+Dos corridas de cada configuración, alternadas (3, 1, 3, 1) sobre el mismo
+clúster y el mismo commit (`bac6fee`), con el lote de 16 imágenes de 2048x2048.
+Las filas están en `mediciones/servicio.csv`.
 
-| Réplicas | Concurrencia | Imágenes | Segundos (mediana) | Throughput (img/s) | Aceleración frente a 1 |
-|---|---|---|---|---|---|
-| 1 | 2 | 16 | | | 1.00 |
-| 3 | 6 | 16 | | | |
+| Corrida de `deploy.yml` | Réplicas | Concurrencia | Segundos | Throughput (img/s) |
+|---|---|---|---|---|
+| [#2](https://github.com/MRxLJE10/infra-2026-2-proyecto-filtros/actions/runs/49160053645) | 3 | 6 | 1.366 | 11.71 |
+| [#3](https://github.com/MRxLJE10/infra-2026-2-proyecto-filtros/actions/runs/49160596656) | 1 | 2 | 3.032 | 5.28 |
+| [#4](https://github.com/MRxLJE10/infra-2026-2-proyecto-filtros/actions/runs/49160930491) | 3 | 6 | 1.528 | 10.47 |
+| [#5](https://github.com/MRxLJE10/infra-2026-2-proyecto-filtros/actions/runs/49161197090) | 1 | 2 | 2.851 | 5.61 |
+
+| Réplicas | Segundos (promedio de 2) | Throughput (img/s) | Aceleración frente a 1 | Eficiencia |
+|---|---|---|---|---|
+| 1 | 2.942 | 5.44 | 1.00 | 100 % |
+| 3 | 1.447 | 11.06 | 2.03 | 68 % |
+
+Con dos corridas por configuración, la mediana es el promedio. Entre las dos
+corridas de una misma configuración el tiempo varió entre 6 % y 12 %: el lote
+completo dura apenas uno a tres segundos, así que una conexión lenta o un pod que
+recibe dos imágenes seguidas pesa bastante en el total.
+
+La aceleración de 2.03 con 3 réplicas queda por debajo de 3 por tres razones que
+se ven en el diseño:
+
+- **Reparto aleatorio.** kube-proxy elige un pod al azar por cada conexión nueva.
+  Con 16 imágenes y 3 réplicas, lo normal es que una réplica reciba 6 o 7 y otra
+  4 o 5; el lote termina cuando acaba la más cargada.
+- **Lote corto.** Con 3 réplicas cada una procesa unas 5 imágenes. El tiempo fijo
+  del despachador (leer los archivos, abrir conexiones, la última imagen que
+  queda sola) es una fracción grande de 1.4 segundos.
+- **Transferencia.** Cada imagen son 12 MiB de ida y 4 MiB de vuelta por la red
+  del clúster, que con 1 réplica se reparten en el tiempo y con 3 se juntan en el
+  único pod del despachador.
 
 Evidencia del rollout (`kubectl get pods -o wide` del log de `deploy.yml`):
 
@@ -273,11 +311,33 @@ control, el NAT y la VPC, y el flujo borra los repositorios de ECR. Al final lis
 clústeres, instancias, discos, NAT gateways y pilas de CloudFormation del
 clúster: todas las listas deben quedar vacías.
 
-Evidencia:
+Evidencia, del resumen de la corrida
+[`cluster.yml` eliminar](https://github.com/MRxLJE10/infra-2026-2-proyecto-filtros/actions/runs/49161488063):
 
 ```
-[PENDIENTE: pegar el resumen de la corrida "eliminar" de cluster.yml, con la
-fecha y las listas vacías]
+Evidencia del apagado
+Fecha: 2026-12-13 20:57:44 UTC, región us-east-1
+
+Clústeres de EKS (aws eks list-clusters)
+--------------
+|ListClusters|
++------------+
+
+Instancias EC2 del clúster que no están terminadas
+(fin de la lista)
+
+Discos EBS del clúster
+(fin de la lista)
+
+NAT gateways activos del clúster
+(fin de la lista)
+
+Pilas de CloudFormation de eksctl que siguen vivas
+(fin de la lista)
 ```
 
-Corrida: **[PENDIENTE: enlace a la corrida en la pestaña Actions]**
+El clúster estuvo arriba desde la corrida de creación hasta las 20:57 UTC.
+Lo único que queda en la cuenta es el proveedor OIDC de GitHub y el rol
+`github-despliegue-filtros`, que no cobran; se borran al cerrar el proyecto con
+`aws iam detach-role-policy`, `aws iam delete-role` y
+`aws iam delete-open-id-connect-provider`.
