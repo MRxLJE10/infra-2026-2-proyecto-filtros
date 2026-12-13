@@ -59,7 +59,7 @@ jobs:
           set -euo pipefail
           base="https://github.com/eksctl-io/eksctl/releases/download/${EKSCTL_VERSION}"
           curl -sSLO "${base}/eksctl_Linux_amd64.tar.gz"
-          curl -sSL "${base}/eksctl_checksums.txt" | grep 'eksctl_Linux_amd64.tar.gz' | sha256sum -c -
+          curl -sSL "${base}/eksctl_checksums.txt" | grep ' eksctl_Linux_amd64.tar.gz$' | sha256sum -c -
           sudo tar xzf eksctl_Linux_amd64.tar.gz -C /usr/local/bin eksctl
           eksctl version
 
