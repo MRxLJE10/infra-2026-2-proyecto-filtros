@@ -301,7 +301,11 @@ se ven en el diseño:
 Evidencia del rollout (`kubectl get pods -o wide` del log de `deploy.yml`):
 
 ```
-[PENDIENTE: pegar la salida, debe mostrar 3 pods Running en 3 nodos distintos]
+$ kubectl get pods -l app.kubernetes.io/name=trabajador -o wide   # corrida #2
+NAME                          READY   STATUS    RESTARTS   AGE    IP                NODE
+trabajador-7d87d7b578-6fm94   1/1     Running   0          75s    192.168.86.204    ip-192-168-67-104.ec2.internal
+trabajador-7d87d7b578-gpvss   1/1     Running   0          111s   192.168.122.3     ip-192-168-104-138.ec2.internal
+trabajador-7d87d7b578-v2hq5   1/1     Running   0          38s    192.168.117.195   ip-192-168-121-60.ec2.internal
 ```
 
 ### Gasto del crédito
