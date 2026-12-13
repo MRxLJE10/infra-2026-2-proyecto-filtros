@@ -55,19 +55,33 @@ agrega una fila por corrida a `mediciones/servicio.csv`. La concurrencia del
 despachador es igual al número de trabajadores: cada uno tiene siempre una imagen
 en proceso, sin colas.
 
-**Máquina de medición.** **[PENDIENTE: procesador, núcleos físicos y lógicos,
-memoria, sistema operativo, versión de Docker. Debe ser la misma máquina
-declarada en 02-motor.md.]**
+**Máquina de medición.**
+
+| Campo | Valor |
+|---|---|
+| Equipo | Lenovo IdeaPad Slim 3 15AMN8 (portátil, conectado a la corriente) |
+| Procesador | AMD Ryzen 5 7520U, 1 socket, 8 procesadores lógicos |
+| Memoria | 12 GiB |
+| Sistema | Ubuntu 26.04.1 LTS, nativo (sin máquina virtual) |
+| Docker | 29.10.1 |
+
+Esta máquina no es ninguna de las dos de [02-motor.md](./02-motor.md), así que los
+tiempos por imagen de aquí no se comparan directamente con los de esa sección.
 
 **Lote.** 16 imágenes PPM de 2048x2048 (12 MiB cada una), generadas por `generar`.
 
-**Resultados.** **[PENDIENTE: copiar de `mediciones/servicio.csv` la mediana de
-las tres corridas.]**
+**Resultados.** Tres corridas de cada configuración con `medir.sh`; las filas
+están en `mediciones/servicio.csv`.
 
-| Trabajadores | Concurrencia | Imágenes | Segundos (mediana) | Throughput (img/s) | Aceleración frente a 1 |
+| Trabajadores | Concurrencia | Corridas (s) | Mediana (s) | Throughput (img/s) | Aceleración frente a 1 |
 |---|---|---|---|---|---|
-| 1 | 1 | 16 | | | 1.00 |
-| 4 | 4 | 16 | | | |
+| 1 | 1 | 1.986, 1.929, 1.707 | 1.929 | 8.29 | 1.00 |
+| 4 | 4 | 1.642, 1.560, 1.579 | 1.579 | 10.13 | 1.22 |
+
+Una corrida con `docker compose up --scale trabajador=4`, antes de `medir.sh`, dio
+1.787 s; fue la primera después de construir las imágenes y no se cuenta. Su log
+muestra el reparto, 4 imágenes por trabajador, y el tiempo del motor de cada
+imagen (`X-Tiempo-Ms`), entre 314 y 393 ms.
 
 Hay que leer esta tabla sabiendo que los cuatro trabajadores comparten los mismos
 núcleos. Cada trabajador sin límite de CPU corre el motor con tantos hilos como
@@ -75,6 +89,13 @@ núcleos ve, así que con 4 trabajadores hay hasta cuatro motores compitiendo po
 misma CPU. La ganancia que sí se puede esperar viene de solapar las partes que no
 usan todos los núcleos: la parte secuencial de cada imagen (lectura, escritura,
 Otsu), la copia por HTTP y el tiempo de Python.
+
+Eso es lo que muestran los números. Con 1 trabajador, cada imagen tarda en
+promedio 121 ms de pared (1.929 s / 16) con el motor usando los 8 hilos. Con 4
+trabajadores, el motor tarda entre 314 y 393 ms por imagen, unas tres veces más,
+porque cada uno tiene en la práctica dos de los ocho hilos. El throughput sube
+solo un 22 %: los cuatro motores se reparten la misma CPU y lo que se gana es
+llenar los huecos que deja cada uno.
 
 ## 2. Despliegue en la nube con Kubernetes (Amazon EKS)
 
@@ -285,17 +306,20 @@ Evidencia del rollout (`kubectl get pods -o wide` del log de `deploy.yml`):
 
 ### Gasto del crédito
 
-**[PENDIENTE: en la consola, Billing and Cost Management > Cost Explorer,
-agrupar por servicio para el periodo de las mediciones.]**
+El clúster estuvo arriba alrededor de una hora: desde la corrida de creación,
+pasando por las cuatro de `deploy.yml` (20:30 a 20:42 UTC), hasta el apagado a las
+20:57 UTC. Estimación con los precios de `us-east-1`:
 
-| Concepto | Horas | Costo |
+| Concepto | Horas | Costo estimado (USD) |
 |---|---|---|
-| Plano de control de EKS | | |
-| 3 nodos `m5.xlarge` (EC2) | | |
-| NAT gateway | | |
-| Discos EBS (nodos y PVC) | | |
-| ECR | | |
-| **Total** | | |
+| Plano de control de EKS | ~1 | 0.10 |
+| 3 nodos `m5.xlarge` (EC2) | ~1 | 0.58 |
+| NAT gateway | ~1 | 0.05 |
+| Discos EBS (nodos y PVC), ECR y tráfico | | < 0.05 |
+| **Total** | | **~0.80** |
+
+**[PENDIENTE: reemplazar por el valor real de Billing and Cost Management > Bills
+cuando AWS lo publique, normalmente al día siguiente.]**
 
 Como referencia, en `us-east-1` el plano de control de EKS cuesta 0.10 USD por
 hora, cada `m5.xlarge` unos 0.19 USD por hora y el NAT unos 0.045 USD por hora:
