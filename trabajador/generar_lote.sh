@@ -28,4 +28,4 @@ fi
 # La salida de la corrida anterior se borra para que no se confunda con la nueva.
 rm -f "$(dirname "$DESTINO")"/salida/*
 # El despachador corre sin privilegios y necesita escribir la salida.
-chmod -R a+rwX "$(dirname "$DESTINO")"
+chmod -R a+rwX "$DESTINO" "$(dirname "$DESTINO")/salida"
