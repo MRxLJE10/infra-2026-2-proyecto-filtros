@@ -11,3 +11,23 @@ motor/arnes
 !motor/tests/datos/*.ppm
 !motor/tests/datos/*.pgm
 motor/test_gaussiano
+
+# binarios de pruebas y experimentos del motor
+motor/test_sobel
+motor/test_histograma
+motor/test_ecualizacion
+motor/test_otsu
+motor/comparar_histogramas
+motor/comparar_false_sharing
+motor/experimento_false_sharing
+motor/amdahl_otsu
+motor/arnes_ecualizacion
+build/
+
+# Python
+__pycache__/
+*.pyc
+
+# lote y salidas del servicio
+deploy/local/lote/
+render/

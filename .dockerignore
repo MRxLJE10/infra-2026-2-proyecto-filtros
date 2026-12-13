@@ -1,0 +1,19 @@
+# Solo el motor y el código de Python entran al contexto de construcción.
+.git
+**/__pycache__
+deploy/local/lote
+mediciones
+docs
+motor/motor
+motor/comparar
+motor/generar
+motor/arnes
+motor/test_*
+motor/amdahl_otsu
+motor/arnes_ecualizacion
+motor/comparar_*
+motor/experimento_false_sharing
+*.o
+*.ppm
+*.pgm
+!motor/tests/datos/*

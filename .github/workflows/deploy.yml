@@ -1,0 +1,145 @@
+# Despliegue en EKS (AWS). Es la única vía por la que algo llega al clúster:
+# construye las dos imágenes, las publica en ECR con el SHA del commit, aplica
+# los manifiestos de deploy/nube/, espera el rollout y corre el Job del
+# despachador para medir el throughput.
+#
+# Se lanza a mano desde la pestaña Actions (workflow_dispatch) porque cada
+# corrida gasta crédito y necesita el clúster arriba (ver cluster.yml).
+#
+# Configuración del repositorio (Settings > Secrets and variables > Actions):
+#   Variables:  AWS_REGION (us-east-1), EKS_CLUSTER (filtros)
+#   Secretos, una de las dos formas de autenticarse:
+#     a) OIDC de GitHub con un rol de IAM: AWS_ROLE_ARN
+#     b) Llaves de acceso: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY y, si son
+#        temporales, AWS_SESSION_TOKEN
+#   Ninguna credencial vive en el repositorio.
+name: Despliegue EKS
+
+on:
+  workflow_dispatch:
+    inputs:
+      replicas:
+        description: Réplicas del trabajador para esta corrida
+        type: choice
+        options: ["3", "1"]
+        default: "3"
+
+permissions:
+  contents: read
+  id-token: write # para el token OIDC que se cambia por el rol de IAM
+
+concurrency:
+  group: despliegue-eks
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  CLUSTER: ${{ vars.EKS_CLUSTER }}
+  REPLICAS: ${{ inputs.replicas }}
+
+jobs:
+  desplegar:
+    name: Construir, publicar, desplegar y medir
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Autenticarse en AWS
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          # Si AWS_ROLE_ARN está definido se usa OIDC; si no, las llaves.
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-session-name: github-despliegue-${{ github.run_id }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+
+      - name: Iniciar sesión en ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
+
+      - name: Credenciales de kubectl para el clúster
+        run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+
+      - name: Construir y publicar las imágenes con el SHA del commit
+        env:
+          REGISTRO: ${{ steps.ecr.outputs.registry }}
+        run: |
+          set -euo pipefail
+          BASE="${REGISTRO}/filtros"
+          docker build -f trabajador/Dockerfile  -t "${BASE}/trabajador:${{ github.sha }}"  .
+          docker build -f despachador/Dockerfile -t "${BASE}/despachador:${{ github.sha }}" .
+          docker push "${BASE}/trabajador:${{ github.sha }}"
+          docker push "${BASE}/despachador:${{ github.sha }}"
+          echo "IMAGEN_TRABAJADOR=${BASE}/trabajador:${{ github.sha }}"   >> "$GITHUB_ENV"
+          echo "IMAGEN_DESPACHADOR=${BASE}/despachador:${{ github.sha }}" >> "$GITHUB_ENV"
+
+      - name: Preparar los manifiestos
+        # Los manifiestos versionados llevan marcadores; aquí se reemplazan en
+        # una copia. Con 1 réplica la concurrencia baja en la misma proporción:
+        # dos peticiones en vuelo por trabajador.
+        run: |
+          set -euo pipefail
+          mkdir -p render
+          cp deploy/nube/*.yaml render/
+          rm render/eksctl-cluster.yaml   # es de eksctl, no de kubectl
+          sed -i "s#IMAGEN_TRABAJADOR#${IMAGEN_TRABAJADOR}#g; s#IMAGEN_DESPACHADOR#${IMAGEN_DESPACHADOR}#g" render/*.yaml
+          sed -i -E "s/^  replicas: [0-9]+/  replicas: ${REPLICAS}/" render/deployment-trabajador.yaml
+          sed -i -E "s/^  NUM_TRABAJADORES: .*/  NUM_TRABAJADORES: \"${REPLICAS}\"/; s/^  CONCURRENCIA: .*/  CONCURRENCIA: \"$((REPLICAS * 2))\"/" render/configmap.yaml
+          grep -nE "image:|replicas:|NUM_TRABAJADORES|CONCURRENCIA" render/*.yaml
+
+      - name: Aplicar la configuración y esperar el rollout
+        run: |
+          set -euo pipefail
+          kubectl apply -f render/storageclass-gp3.yaml
+          kubectl apply -f render/configmap.yaml -f render/pvc.yaml
+          kubectl apply -f render/service-trabajador.yaml -f render/deployment-trabajador.yaml
+          kubectl rollout status deployment/trabajador --timeout=600s
+          kubectl get pods -l app.kubernetes.io/name=trabajador -o wide
+
+      - name: Correr el despachador
+        run: |
+          set -euo pipefail
+          # Un Job no se puede modificar: se borra el de la corrida anterior.
+          kubectl delete job despachador --ignore-not-found --wait=true
+          kubectl apply -f render/job-despachador.yaml
+          # Espera a que termine, bien o mal.
+          for _ in $(seq 1 180); do
+            hecho=$(kubectl get job despachador -o jsonpath='{.status.succeeded}')
+            fallo=$(kubectl get job despachador -o jsonpath='{.status.failed}')
+            [[ "${hecho:-0}" -ge 1 ]] && break
+            [[ "${fallo:-0}" -ge 1 ]] && break
+            sleep 10
+          done
+          kubectl logs job/despachador -c generador || true
+          kubectl logs job/despachador -c despachador | tee despachador.log
+          kubectl wait --for=condition=complete job/despachador --timeout=5s
+
+      - name: Resumen de la medición
+        if: always()
+        run: |
+          linea=$(grep RESULTADO despachador.log | tail -n 1 || true)
+          imagenes=$(sed -E 's/.*imagenes=([0-9]+).*/\1/' <<<"$linea")
+          segundos=$(sed -E 's/.*segundos=([0-9.]+).*/\1/' <<<"$linea")
+          concurrencia=$(sed -E 's/.*concurrencia=([0-9]+).*/\1/' <<<"$linea")
+          {
+            echo "## Medición en EKS"
+            echo
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Réplicas del trabajador: ${REPLICAS}"
+            echo "- Imagen: \`${IMAGEN_TRABAJADOR:-}\`"
+            echo
+            echo '```'
+            echo "$linea"
+            echo '```'
+            echo
+            echo "Fila para \`mediciones/servicio.csv\`:"
+            echo
+            echo '```'
+            echo "nube,${REPLICAS},${concurrencia},${imagenes},${segundos}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
