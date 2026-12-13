@@ -254,7 +254,19 @@ cambia desde ahí.
 | Servicio | Amazon EKS, región `us-east-1`, creado con eksctl |
 | Nodos | Grupo administrado `trabajo`: 3 x `m5.xlarge` (4 vCPU, 16 GiB), disco gp3 de 30 GiB, subredes privadas |
 | Red | VPC propia creada por eksctl, con un NAT gateway para salir a ECR |
-| Versión de Kubernetes | la versión por defecto de EKS que eligió eksctl **[PENDIENTE: copiar del resumen de la corrida "crear" de `cluster.yml`]** |
+| Versión de Kubernetes | 1.37 (la versión por defecto de EKS que eligió eksctl); nodos en v1.37.3-eks, Amazon Linux 2023, containerd 2.3.7 |
+
+Resumen de la corrida de creación (`eksctl get cluster` y `kubectl get nodes`):
+
+```
+NAME     VERSION  STATUS  CREATED               VPC
+filtros  1.37     ACTIVE  2026-12-13T20:04:59Z  vpc-0101d272c689f350d
+
+NAME                              STATUS   VERSION               INTERNAL-IP       OS-IMAGE
+ip-192-168-104-138.ec2.internal   Ready    v1.37.3-eks-ea69a9e   192.168.104.138   Amazon Linux 2023.12.20261209
+ip-192-168-121-60.ec2.internal    Ready    v1.37.3-eks-ea69a9e   192.168.121.60    Amazon Linux 2023.12.20261209
+ip-192-168-67-104.ec2.internal    Ready    v1.37.3-eks-ea69a9e   192.168.67.104    Amazon Linux 2023.12.20261209
+```
 
 Se eligió `m5.xlarge` y no una `t3.xlarge`, que es más barata, porque las t3
 tienen CPU con créditos de ráfaga: con el motor corriendo sin parar los créditos
@@ -310,7 +322,7 @@ trabajador-7d87d7b578-v2hq5   1/1     Running   0          38s    192.168.117.19
 
 ### Gasto del crédito
 
-El clúster estuvo arriba alrededor de una hora: desde la corrida de creación,
+El clúster estuvo arriba unos 52 minutos: desde su creación a las 20:04:59 UTC,
 pasando por las cuatro de `deploy.yml` (20:30 a 20:42 UTC), hasta el apagado a las
 20:57 UTC. Estimación con los precios de `us-east-1`:
 
